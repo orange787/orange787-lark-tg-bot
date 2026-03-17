@@ -34,8 +34,16 @@ class LarkDispatcherAgent:
         issue_number: int | None = None,
         issue_url: str | None = None,
         chat_id: str | None = None,
+        image_bytes_list: list[bytes] | None = None,
     ) -> None:
         """Push a new requirement to Lark as an interactive card."""
+        image_keys: list[str] = []
+        if image_bytes_list:
+            for img_bytes in image_bytes_list:
+                key = self.lark.upload_image_get_key(img_bytes)
+                if key:
+                    image_keys.append(key)
+
         card = self.lark.build_requirement_card(
             title=requirement_data.get("title", "未命名需求"),
             description=requirement_data.get("description", ""),
@@ -43,6 +51,8 @@ class LarkDispatcherAgent:
             req_type=requirement_data.get("type", "feature"),
             issue_number=issue_number,
             issue_url=issue_url,
+            req_id=requirement_data.get("id", ""),
+            image_keys=image_keys if image_keys else None,
         )
 
         result = self.lark.send_interactive_card(chat_id, card)
@@ -68,12 +78,14 @@ class LarkDispatcherAgent:
 
     async def handle_card_action(self, action_data: dict) -> None:
         """Process Lark interactive card button clicks."""
-        value = action_data.get("value", "{}")
-        if isinstance(value, str):
+        value = action_data.get("value", {})
+        while isinstance(value, str):
             try:
                 value = json.loads(value)
-            except json.JSONDecodeError:
-                value = {}
+            except (json.JSONDecodeError, ValueError):
+                break
+        if not isinstance(value, dict):
+            value = {}
 
         action = value.get("action")
         issue_number = value.get("issue_number")
@@ -86,9 +98,42 @@ class LarkDispatcherAgent:
                 "issue_number": issue_number,
                 "user_id": user_id,
                 "reason": action_data.get("reason", ""),
+                "chat_id": action_data.get("chat_id", ""),
             },
             source="lark_dispatcher",
         ))
+
+    # ── Skill: discussion_start ──────────────────────────────────────────
+
+    async def start_discussion(
+        self,
+        issue_number: int,
+        chat_id: str | None = None,
+        req_info: dict | None = None,
+    ) -> None:
+        """Reply to the original requirement card to start a discussion thread."""
+        msg_id = self._issue_messages.get(issue_number)
+
+        req_id = (req_info or {}).get("req_id", "")
+        title = (req_info or {}).get("title", "")
+        description = (req_info or {}).get("description", "")
+
+        if req_id and title:
+            header = f"📋 新需求-{req_id}: {title}"
+        elif title:
+            header = f"📋 {title}"
+        else:
+            header = f"📋 Issue #{issue_number}"
+
+        text = header
+        if description:
+            text += f"\n\n{description}"
+        text += "\n\n请在此处进行讨论，确认后回复 approve 通过需求"
+
+        if msg_id:
+            self.lark.reply_message(msg_id, text)
+        else:
+            self.lark.send_text(chat_id, text)
 
     # ── Skill: admin_approval ─────────────────────────────────────────────
 
@@ -109,12 +154,14 @@ class LarkDispatcherAgent:
 
     async def handle_admin_approval(self, action_data: dict) -> None:
         """Handle Lark admin's approval/rejection of question list."""
-        value = action_data.get("value", "{}")
-        if isinstance(value, str):
+        value = action_data.get("value", {})
+        while isinstance(value, str):
             try:
                 value = json.loads(value)
-            except json.JSONDecodeError:
-                value = {}
+            except (json.JSONDecodeError, ValueError):
+                break
+        if not isinstance(value, dict):
+            value = {}
 
         action = value.get("action")
         issue_number = value.get("issue_number")
@@ -188,6 +235,12 @@ class LarkDispatcherAgent:
             f"状态: {old_status} → {new_status}"
         )
         self.lark.send_text(chat_id, text)
+
+    async def send_image(
+        self, image_bytes: bytes, chat_id: str | None = None
+    ) -> None:
+        """Send an image to the Lark group."""
+        self.lark.send_image(chat_id, image_bytes)
 
     async def send_daily_digest(
         self, digest_text: str, chat_id: str | None = None

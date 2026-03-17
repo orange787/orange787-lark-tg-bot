@@ -7,8 +7,12 @@ import logging
 import urllib.request
 from typing import Any
 
+import io
+
 import lark_oapi as lark
 from lark_oapi.api.im.v1 import (
+    CreateImageRequest,
+    CreateImageRequestBody,
     CreateMessageRequest,
     CreateMessageRequestBody,
     ReplyMessageRequest,
@@ -138,6 +142,45 @@ class LarkService:
             "message_id": response.data.message_id if response.data else None,
         }
 
+    def upload_image_get_key(self, image_bytes: bytes) -> str | None:
+        """Upload image to Lark and return image_key, or None on failure."""
+        upload_body = CreateImageRequestBody.builder() \
+            .image_type("message") \
+            .image(io.BytesIO(image_bytes)) \
+            .build()
+        upload_req = CreateImageRequest.builder().request_body(upload_body).build()
+        upload_resp = self.client.im.v1.image.create(upload_req)
+        if not upload_resp.success():
+            logger.error("Lark image upload failed: %s", upload_resp.msg)
+            return None
+        return upload_resp.data.image_key
+
+    def send_image(self, chat_id: str | None, image_bytes: bytes) -> dict[str, Any]:
+        """Upload image to Lark and send as image message."""
+        if self._webhook_url:
+            return {"success": False, "error": "webhook mode does not support image send"}
+
+        chat_id = chat_id or self.default_chat_id
+        image_key = self.upload_image_get_key(image_bytes)
+        if not image_key:
+            return {"success": False, "error": "image upload failed"}
+
+        body = CreateMessageRequestBody.builder() \
+            .receive_id(chat_id) \
+            .msg_type("image") \
+            .content(json.dumps({"image_key": image_key})) \
+            .build()
+        request = CreateMessageRequest.builder() \
+            .receive_id_type("chat_id") \
+            .request_body(body) \
+            .build()
+        response = self.client.im.v1.message.create(request)
+        if not response.success():
+            logger.error("Lark send_image failed: %s", response.msg)
+            return {"success": False, "error": response.msg}
+
+        return {"success": True}
+
     def reply_message(
         self, message_id: str, text: str
     ) -> dict[str, Any]:
@@ -167,6 +210,8 @@ class LarkService:
         req_type: str,
         issue_number: int | None = None,
         issue_url: str | None = None,
+        req_id: str = "",
+        image_keys: list[str] | None = None,
     ) -> dict:
         """Build an interactive card for a new requirement."""
         elements = [
@@ -182,6 +227,16 @@ class LarkService:
                 "text": {"tag": "lark_md", "content": description},
             },
         ]
+
+        if image_keys:
+            for key in image_keys:
+                elements.append({
+                    "tag": "img",
+                    "img_key": key,
+                    "alt": {"tag": "plain_text", "content": "需求附件图片"},
+                    "mode": "fit_horizontal",
+                    "preview": True,
+                })
 
         if issue_url:
             elements.append({
@@ -200,36 +255,37 @@ class LarkService:
                     "tag": "button",
                     "text": {"tag": "plain_text", "content": "接受"},
                     "type": "primary",
-                    "value": json.dumps({
+                    "value": {
                         "action": "accept",
                         "issue_number": issue_number,
-                    }),
+                    },
                 },
                 {
                     "tag": "button",
                     "text": {"tag": "plain_text", "content": "拒绝"},
                     "type": "danger",
-                    "value": json.dumps({
+                    "value": {
                         "action": "reject",
                         "issue_number": issue_number,
-                    }),
+                    },
                 },
                 {
                     "tag": "button",
                     "text": {"tag": "plain_text", "content": "需讨论"},
                     "type": "default",
-                    "value": json.dumps({
+                    "value": {
                         "action": "discuss",
                         "issue_number": issue_number,
-                    }),
+                    },
                 },
             ],
         })
 
+        header_text = f"📋 新需求-{req_id}: {title}" if req_id else f"📋 新需求: {title}"
         return {
             "config": {"wide_screen_mode": True},
             "header": {
-                "title": {"tag": "plain_text", "content": f"📋 新需求: {title}"},
+                "title": {"tag": "plain_text", "content": header_text},
                 "template": "blue",
             },
             "elements": elements,
@@ -266,19 +322,19 @@ class LarkService:
                             "tag": "button",
                             "text": {"tag": "plain_text", "content": "确认推送"},
                             "type": "primary",
-                            "value": json.dumps({
+                            "value": {
                                 "action": "approve",
                                 "issue_number": issue_number,
-                            }),
+                            },
                         },
                         {
                             "tag": "button",
                             "text": {"tag": "plain_text", "content": "暂缓"},
                             "type": "default",
-                            "value": json.dumps({
+                            "value": {
                                 "action": "reject",
                                 "issue_number": issue_number,
-                            }),
+                            },
                         },
                     ],
                 },

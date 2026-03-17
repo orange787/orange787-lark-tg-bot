@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
 import re
@@ -63,18 +65,45 @@ class TGListenerAgent:
         if len(self._message_buffer[thread_key]) > 50:
             self._message_buffer[thread_key] = self._message_buffer[thread_key][-30:]
 
-        # Skill: keyword_alert
-        if self._check_keywords(message.text):
-            recent = self._message_buffer[thread_key][-10:]
-            await self.event_bus.publish(Event(
-                type=EventType.TG_KEYWORD_DETECTED,
-                data={
-                    "messages": [m.model_dump() for m in recent],
-                    "chat_id": str(message.chat_id),
-                    "trigger_message": chat_msg.model_dump(),
-                },
-                source="tg_listener",
-            ))
+
+    async def handle_photo(self, update: Any, context: Any) -> None:
+        """Capture photo messages, download and buffer as base64."""
+        message = update.effective_message
+        if not message or not message.photo:
+            return
+
+        # Download largest photo size
+        photo = message.photo[-1]
+        tg_file = await context.bot.get_file(photo.file_id)
+        bio = io.BytesIO()
+        await tg_file.download_to_memory(bio)
+        bio.seek(0)
+        img_b64 = base64.b64encode(bio.read()).decode()
+        data_url = f"data:image/jpeg;base64,{img_b64}"
+
+        caption = message.caption or ""
+        chat_msg = ChatMessage(
+            id=str(message.message_id),
+            source=MessageSource.TELEGRAM,
+            chat_id=str(message.chat_id),
+            user_id=str(message.from_user.id) if message.from_user else "",
+            user_name=message.from_user.full_name if message.from_user else "Unknown",
+            text=f"[图片]{f': {caption}' if caption else ''}",
+            media_urls=[data_url],
+            reply_to_id=(
+                str(message.reply_to_message.message_id)
+                if message.reply_to_message else None
+            ),
+            thread_id=str(message.message_thread_id) if message.is_topic_message else None,
+        )
+
+        thread_key = chat_msg.thread_id or chat_msg.chat_id
+        if thread_key not in self._message_buffer:
+            self._message_buffer[thread_key] = []
+        self._message_buffer[thread_key].append(chat_msg)
+        if len(self._message_buffer[thread_key]) > 50:
+            self._message_buffer[thread_key] = self._message_buffer[thread_key][-30:]
+
 
     # ── Skill: user_interaction (Bot commands) ────────────────────────────
 
@@ -145,12 +174,12 @@ class TGListenerAgent:
             return
         help_text = (
             "🤖 *需求收集 Bot 帮助*\n\n"
-            "/submit - 提交需求（基于最近的聊天记录）\n"
+            "/submit - 整理最近聊天记录并提交需求\n"
             "/status - 查看进行中的需求状态\n"
             "/list - 查看所有需求列表\n"
             "/help - 显示此帮助信息\n\n"
-            '💡 *自动触发*: 在聊天中提到"需求"、"bug"、"紧急"等关键词时，'
-            "Bot 会自动识别并提示是否提交需求。"
+            "💡 *使用方法*: 先在群内讨论需求，然后发送 /submit 命令，"
+            "Bot 会自动整理最近的聊天记录并提取需求。"
         )
         await message.reply_text(help_text, parse_mode="Markdown")
 
@@ -172,18 +201,15 @@ class TGListenerAgent:
         desc = requirement_data.get("description", "")
         priority = requirement_data.get("priority", "P2")
         req_type = requirement_data.get("type", "feature")
+        req_id = requirement_data.get("id", "")
         criteria = requirement_data.get("acceptance_criteria", [])
 
-        criteria_text = ""
-        if criteria:
-            criteria_text = "\n*验收标准:*\n" + "\n".join(f"  • {c}" for c in criteria)
-
+        header = f"📋 *新需求待审批-{req_id}*" if req_id else "📋 *新需求待审批*"
         text = (
-            f"📋 *新需求待审批*\n\n"
+            f"{header}\n\n"
             f"*标题:* {title}\n"
             f"*类型:* {req_type} | *优先级:* {priority}\n\n"
-            f"*描述:*\n{desc}\n"
-            f"{criteria_text}\n\n"
+            f"*描述:*\n{desc}\n\n"
             f"管理员请回复:\n"
             f"  ✅ 回复 `approve` 通过\n"
             f"  ❌ 回复 `reject` 驳回\n"
@@ -310,6 +336,69 @@ class TGListenerAgent:
             f"{q_text}\n\n"
             f"请在此回复您的意见。"
         )
+        await self.bot.send_message(
+            chat_id=int(target_chat),
+            text=text,
+            parse_mode="Markdown",
+        )
+
+    async def send_requirement_update(
+        self,
+        issue_number: int,
+        issue_title: str,
+        req_type: str,
+        req_id: str,
+        original: str,
+        updated: str,
+        requirement_data: dict,
+    ) -> None:
+        """Send a requirement update card to TG for re-approval after Lark discussion."""
+        if not self.bot:
+            return
+        target_chat = self.whitelist.get("telegram", {}).get("allowed_groups", [None])[0]
+        if not target_chat:
+            return
+
+        header = f"🔄 *需求更新-{req_id}*" if req_id else "🔄 *需求更新*"
+        text = (
+            f"{header}\n\n"
+            f"*标题:* {issue_title}\n"
+            f"*类型:* {req_type}\n\n"
+            f"*原需求：*\n{original}\n\n"
+            f"*新需求：*\n{updated}\n\n"
+            f"管理员请回复:\n"
+            f"  ✅ 回复 `approve` 通过\n"
+            f"  ❌ 回复 `reject` 驳回\n"
+            f"  ✏️ 回复 `modify: 修改意见` 修改后通过"
+        )
+
+        msg = await self.bot.send_message(
+            chat_id=int(target_chat),
+            text=text,
+            parse_mode="Markdown",
+        )
+
+        self._pending_approvals = getattr(self, "_pending_approvals", {})
+        self._pending_approvals[str(msg.message_id)] = {
+            **requirement_data,
+            "is_update": True,
+            "issue_number": issue_number,
+            "updated_description": updated,
+        }
+
+    async def send_lark_approved(
+        self, issue_number: int, issue_title: str = "", discussion_result: str = ""
+    ) -> None:
+        """Notify TG ops group that Lark team approved after discussion."""
+        if not self.bot:
+            return
+        target_chat = self.whitelist.get("telegram", {}).get("allowed_groups", [None])[0]
+        if not target_chat:
+            return
+        text = f"📋 *需求已更新*\n\n*标题:* {issue_title or f'Issue #{issue_number}'}"
+        if discussion_result:
+            text += f"\n\n*飞书讨论结论：*\n{discussion_result}"
+        text += f"\n\n✅ 开发已确认，正式推进中"
         await self.bot.send_message(
             chat_id=int(target_chat),
             text=text,

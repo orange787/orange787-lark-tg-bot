@@ -182,6 +182,22 @@ class GitHubService:
             "updated_at": issue.updated_at.isoformat(),
         }
 
+    def upload_image_to_repo(
+        self, filename: str, image_bytes: bytes, issue_number: int
+    ) -> str:
+        """Upload image to repo under _req_images/ and return raw URL."""
+        path = f"_req_images/issue_{issue_number}_{filename}"
+        try:
+            self._repo.create_file(
+                path=path,
+                message=f"req image for issue #{issue_number}",
+                content=image_bytes,
+            )
+            return f"https://raw.githubusercontent.com/{self._repo.full_name}/main/{path}"
+        except Exception as e:
+            logger.error("Failed to upload image to GitHub: %s", e)
+            return ""
+
     def setup_labels(self, labels_config: list[dict]) -> None:
         """Ensure all configured labels exist in the repo."""
         for label_conf in labels_config:

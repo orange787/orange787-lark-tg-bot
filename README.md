@@ -2,7 +2,7 @@
 
 运营 (Telegram) 与开发 (Lark/飞书) 之间的自动化需求对接系统。
 
-运营人员在 Telegram Group 发布需求和反馈，开发团队在 Lark 上协作，GitHub Issues 作为统一的需求池管理平台。通过多 Agent 协作实现需求收集、整理、同步和进度追踪的自动化。
+运营人员在 Telegram Group 讨论需求，通过 `/submit` 命令触发 LLM 整理，经管理员审批后创建 GitHub Issue，自动推送到 Lark 开发群进行交互式协作。GitHub Issues 作为统一的需求池管理平台。
 
 ## 快速开始
 
@@ -53,33 +53,32 @@ python -m src.main
 
 ### 工作流 1: 需求收集 (Telegram → GitHub → Lark)
 
-1. 运营在 TG 群讨论需求
-2. 关键词自动检测 或 手动 `/submit` 触发
-3. LLM 分析对话 → 生成结构化需求（标题、描述、优先级、类型、验收标准）
-4. TG 管理员审批（白名单机制）
-5. 审批通过 → 自动创建 GitHub Issue（带 labels）
-6. 自动推送到 Lark 开发群（交互式卡片）
+1. 运营在 TG 群自由讨论需求（支持文字 + 图片）
+2. 讨论完成后发送 `/submit` 命令触发需求整理
+3. LLM 分析最近聊天记录 → 生成结构化需求（标题、描述、优先级、类型）
+4. TG 管理员审批（白名单机制，回复 `approve` / `reject`）
+5. 审批通过 → 自动创建 GitHub Issue（带 labels 和需求编号）
+6. 图片自动上传到 GitHub 仓库，并嵌入到 Lark 需求卡片
+7. 自动推送到 Lark 开发群（交互式卡片：接受 / 拒绝 / 需讨论）
 
 ### 工作流 2: 需求对齐 (Lark → GitHub → Telegram)
 
-1. 开发团队在 Lark 讨论
-2. LLM 分析讨论内容，提取需运营确认的问题
-3. Lark 管理员审批问题列表
-4. 问题归档到 GitHub Issue 评论
-5. 推送到 TG 运营群等待回复
+1. 开发团队点击飞书卡片「需讨论」按钮
+2. Bot 自动回复包含需求标题、描述的讨论帖
+3. 开发团队在帖内讨论，发送 `approve` 确认
+4. LLM 总结讨论内容 → 更新 GitHub Issue 评论
+5. 推送需求更新到 TG 运营群，等待再次确认
 
-### 工作流 3: 状态同步与报告
+### 工作流 3: 状态同步
 
 - GitHub Issue 状态变更 → 自动通知 TG + Lark
-- 每日定时生成需求状态日报
-- 超时未处理需求自动升级提醒
-- 版本发布自动生成变更日志
+- 支持图片附件（TG 发图 → GitHub 图床 → Lark 卡片嵌入）
 
 ## 技术栈
 
 | 组件 | 技术 |
 |------|------|
-| 语言 | Python 3.12（推荐，3.13+ 不兼容） |
+| 语言 | Python 3.12（必须，3.13+ 不兼容 pydantic-core） |
 | Telegram Bot | python-telegram-bot v21 |
 | Lark Bot | lark-oapi v1.5.3 (官方 SDK) |
 | GitHub | PyGithub |
@@ -94,7 +93,7 @@ python -m src.main
 ```
 lark-TG-BOT/
 ├── config/
-│   ├── settings.yaml          # 全局配置（关键词、优先级、调度等）
+│   ├── settings.yaml          # 全局配置（优先级、调度等）
 │   ├── whitelist.yaml         # TG/Lark 管理员白名单
 │   ├── labels.yaml            # GitHub label 体系定义
 │   └── prompts/               # LLM prompt 模板
@@ -137,26 +136,16 @@ lark-TG-BOT/
 └── .env.example
 ```
 
-## 五个 Agent
-
-| Agent | 职责 | 核心 Skills |
-|-------|------|-------------|
-| **TG Listener** | Telegram 消息收集与交互 | 消息捕获、关键词检测、Bot 命令、管理员审批 |
-| **Requirement Analyst** | LLM 驱动的需求分析 | 需求提取、分类、优先级评估、冲突检测、文档生成 |
-| **GitHub Manager** | GitHub Issues 需求池管理 | Issue CRUD、标签管理、状态流转、统计报告 |
-| **Lark Dispatcher** | Lark/飞书对接 | 需求推送（交互卡片）、进度收集、管理员审批、提醒 |
-| **Status Sync** | 三端状态同步 | 双向同步、日报生成、超时升级、变更日志 |
-
 ## Telegram Bot 命令
 
 | 命令 | 功能 |
 |------|------|
-| `/submit` | 提交需求（基于最近 15 条聊天记录，LLM 分析提取） |
+| `/submit` | 整理最近聊天记录并提交需求（LLM 自动分析提取） |
 | `/status` | 查看进行中的需求列表 |
 | `/list` | 查看所有需求列表 |
 | `/help` | 显示帮助信息 |
 
-关键词自动触发：在聊天中提到"需求"、"bug"、"紧急"等词时，Bot 自动识别并提示提交。
+> **使用方式**: 先在群内自由讨论需求（可附带图片），讨论完成后发送 `/submit`，Bot 自动整理最近记录并提取结构化需求。
 
 ## Lark Webhook 端点
 
@@ -192,28 +181,29 @@ lark-TG-BOT/
 
 ### 2. 创建 Lark/飞书应用
 
-1. 登录 [飞书开放平台](https://open.feishu.cn/)
-2. 创建企业自建应用
-3. 开启以下权限：
-   - `im:message` — 发送消息
-   - `im:message.receive_v1` — 接收消息
+1. 登录 [飞书开放平台](https://open.feishu.cn/)，创建企业自建应用
+2. 开通以下权限（权限管理 → 申请权限）：
+   - `im:message:send_as_bot` — 以机器人身份发送消息
+   - `im:message.receive_v1` — 接收消息事件
    - `im:chat` — 获取群信息
-4. 记录 **App ID** 和 **App Secret**
+   - `im:resource` — **上传图片资源（发送需求图片附件必须）**
+3. 记录 **App ID** 和 **App Secret**
+4. **安全设置 → Encrypt Key 留空**（禁用加密，否则 Bot 无法解析事件）
 5. 配置事件订阅：
    - 请求地址: `https://your-domain.com/lark/event`
    - 订阅事件: `im.message.receive_v1`
-6. 配置卡片请求地址: `https://your-domain.com/lark/card`
-7. 将应用 Bot 添加到目标群组
+6. 配置卡片请求地址（消息卡片 → 卡片搭建工具 → 配置）: `https://your-domain.com/lark/card`
+7. 发布应用版本，将应用添加到目标群组
 
 ### 3. 创建 GitHub Token
 
 1. 前往 [GitHub Settings → Developer settings → Personal access tokens](https://github.com/settings/tokens)
 2. 创建 Fine-grained token，权限选择：
    - **Issues**: Read and write
+   - **Contents**: Read and write（图片上传到仓库需要）
    - **Labels**: Read and write
    - **Metadata**: Read
-3. 记录生成的 Token
-4. 准备一个 GitHub 仓库作为需求池
+3. 准备一个 GitHub 仓库作为需求池
 
 ### 4. 获取 LLM API Key
 
@@ -253,29 +243,33 @@ cp .env.example .env
 编辑 `.env`，填入实际值：
 
 ```env
-# 必填 - Telegram
+# Telegram
 TELEGRAM_BOT_TOKEN=123456:ABC-DEF...
 TELEGRAM_GROUP_ID=-1001234567890
 
-# 必填 - GitHub
-GITHUB_TOKEN=ghp_xxxxxxxxxxxx
-GITHUB_REPO=your-org/game-requirements
-
-# 必填 - LLM (至少配置一个)
-LLM_PROVIDER=claude
-ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxxxx
-
-# 可选 - Lark (不配置则跳过 Lark 功能)
+# Lark
 LARK_APP_ID=cli_xxxxxxxxxxxx
 LARK_APP_SECRET=xxxxxxxxxxxx
 LARK_VERIFICATION_TOKEN=xxxxxxxxxxxx
-LARK_ENCRYPT_KEY=xxxxxxxxxxxx
+LARK_ENCRYPT_KEY=                    # 留空，禁用加密
 LARK_GROUP_CHAT_ID=oc_xxxxxxxxxxxx
 
-# 可选 - Webhook (Lark 需要公网地址)
-WEBHOOK_HOST=https://your-domain.com
+# GitHub
+GITHUB_TOKEN=ghp_xxxxxxxxxxxx
+GITHUB_REPO=your-org/repo-name
+
+# LLM
+LLM_PROVIDER=claude
+ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxxxx
+CLAUDE_MODEL=claude-sonnet-4-6
+# LLM_BASE_URL=http://192.168.x.x:8317   # 走本地代理时取消注释
+
+# Webhook
+WEBHOOK_HOST=https://xxxx.ngrok-free.app
 WEBHOOK_PORT=8443
 ```
+
+> **注意**: 若系统环境变量中已设置 `ANTHROPIC_BASE_URL`，会与 SDK 冲突导致 401 错误。请使用 `LLM_BASE_URL` 代替，程序优先读取此变量。
 
 ### Step 3: 配置管理员白名单
 
@@ -432,19 +426,6 @@ sudo systemctl start ops-dev-bridge
 
 ## 自定义配置
 
-### 修改触发关键词
-
-编辑 `config/settings.yaml`：
-
-```yaml
-telegram:
-  trigger_keywords:
-    - "需求"
-    - "bug"
-    - "紧急"
-    # 添加更多关键词...
-```
-
 ### 修改定时任务
 
 ```yaml
@@ -496,14 +477,13 @@ pytest -k test_extract_requirement
 
 部署完成后，按以下顺序验证：
 
-1. **TG Bot 基础**: 在群组中发送 `/help`，确认 Bot 响应
-2. **需求提交**: 在群组讨论后发送 `/submit`，确认 Bot 返回需求摘要
-3. **管理员审批**: 回复审批消息 `approve`，确认 GitHub Issue 创建
-4. **GitHub 检查**: 验证 Issue 标签正确（type、priority、status、source）
-5. **Lark 推送**: 确认 Lark 群收到交互式卡片
-6. **Lark 交互**: 点击卡片按钮，确认 GitHub Issue 状态更新
-7. **状态同步**: 修改 GitHub Issue 标签，确认 TG 和 Lark 收到通知
-8. **日报**: 等待定时触发或手动验证日报格式
+1. **TG Bot 基础**: 发送 `/help`，确认 Bot 响应
+2. **需求提交**: 群内讨论后发送 `/submit`，确认 Bot 返回需求审批消息
+3. **图片支持**: 发送带图片的消息后 `/submit`，确认图片嵌入 Lark 卡片
+4. **管理员审批**: 回复 `approve`，确认 GitHub Issue 创建（含需求编号和 labels）
+5. **Lark 推送**: 确认 Lark 群收到交互式卡片（含图片）
+6. **Lark 讨论**: 点击「需讨论」，确认 Bot 回复包含需求标题和描述的讨论帖
+7. **讨论完成**: 飞书帖内发 `approve`，确认 GitHub Issue 更新且 TG 收到通知
 
 ## 常见问题
 
@@ -513,21 +493,19 @@ pytest -k test_extract_requirement
 
 A: 确认飞书应用「安全设置」中的 Encrypt Key 已清空（留空），并将 `.env` 中 `LARK_ENCRYPT_KEY=` 也设置为空值。加密模式下需要正确的解密逻辑，开发阶段建议关闭加密。
 
-**Q: 飞书机器人发消息提示权限不足？**
+**Q: 飞书机器人发消息或图片提示权限不足？**
 
 A: 在飞书开放平台 → 权限管理，开通以下权限并重新发版：
-- `im:message` — 获取与发送单聊、群组消息
-- `im:message:send_as_bot` — 以应用的身份发消息
+- `im:message:send_as_bot` — 以应用身份发消息
+- `im:resource` — 上传图片资源（飞书卡片嵌入图片必须）
 
 **Q: 在群组中找不到刚创建的机器人？**
 
-A: 进入飞书开放平台 → 应用详情 → 版本管理与发布，将应用可见范围设为「全员」并发布版本。
+A: 飞书开放平台 → 应用详情 → 版本管理与发布，将可见范围设为「全员」并发布版本。
 
 **Q: 点击卡片按钮提示「出错了 code 200304」？**
 
-A: 需要在飞书开放平台配置「卡片请求地址」：
-- 路径：消息卡片 → 卡片搭建工具 → 配置 → 请求地址
-- 填入：`https://your-domain.com/lark/card`
+A: 在飞书开放平台配置卡片请求地址：消息卡片 → 卡片搭建工具 → 配置 → 填入 `https://your-domain.com/lark/card`。
 
 ### Python 环境
 
@@ -562,6 +540,12 @@ A: 确认 Bot 已被设为群管理员，或在 BotFather 中关闭 Privacy Mode
 **Q: 发送 `/submit` 后 Telegram 管理员收不到审批消息？**
 
 A: 检查 `config/whitelist.yaml` 中 `admin_ids` 是否填入了正确的 Telegram 用户数字 ID（不是用户名）。可通过 [@userinfobot](https://t.me/userinfobot) 获取。
+
+### Claude API
+
+**Q: Claude API 返回 401 / 连接失败？**
+
+A: 若系统环境变量中存在 `ANTHROPIC_BASE_URL`，会与 SDK 内部配置冲突。在 `.env` 中使用 `LLM_BASE_URL` 代替，程序优先读取此变量。
 
 ## License
 
