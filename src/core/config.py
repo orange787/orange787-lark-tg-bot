@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # Telegram
     telegram_bot_token: str = ""
     telegram_group_id: int = 0
+    # 多个管理员用逗号分隔，如: 123456,789012
+    tg_admin_ids: str = ""
 
     # Lark
     lark_app_id: str = ""
@@ -48,10 +50,6 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./data/requirements.db"
-
-    # Webhook
-    webhook_host: str = ""
-    webhook_port: int = 8443
 
     # Logging
     log_level: str = "INFO"

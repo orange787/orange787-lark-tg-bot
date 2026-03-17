@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any
 
-from src.core.config import get_app_config, get_whitelist
+from src.core.config import get_app_config, get_settings, get_whitelist
 from src.core.event_bus import EventBus
 from src.core.models import (
     ChatMessage,
@@ -29,8 +29,16 @@ class TGListenerAgent:
         self.bot = bot  # telegram.Bot instance, set during init
         self.config = get_app_config()
         self.whitelist = get_whitelist()
+        self._settings = get_settings()
         self._keywords = self.config.get("telegram", {}).get("trigger_keywords", [])
         self._message_buffer: dict[str, list[ChatMessage]] = {}
+
+    def _get_admin_ids(self) -> list[str]:
+        """Return TG admin IDs from env (TG_ADMIN_IDS) or fallback to whitelist.yaml."""
+        env_ids = self._settings.tg_admin_ids
+        if env_ids:
+            return [uid.strip() for uid in env_ids.split(",") if uid.strip()]
+        return [str(uid) for uid in self.whitelist.get("telegram", {}).get("admin_ids", [])]
 
     # ── Skill: message_capture ────────────────────────────────────────────
 
@@ -235,8 +243,7 @@ class TGListenerAgent:
         user_id = str(message.from_user.id) if message.from_user else ""
 
         # Only allow whitelisted admins to approve/reject
-        admin_ids = [str(uid) for uid in self.whitelist.get("telegram", {}).get("admin_ids", [])]
-        if user_id not in admin_ids:
+        if user_id not in self._get_admin_ids():
             return
 
         reply_to_id = str(message.reply_to_message.message_id)
