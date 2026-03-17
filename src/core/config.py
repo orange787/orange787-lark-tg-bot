@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o"
     llm_provider: str = Field(default="claude", alias="LLM_PROVIDER")
 
+    # Server
+    webhook_port: int = 8443
+
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
