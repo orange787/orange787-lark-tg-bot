@@ -233,6 +233,12 @@ class TGListenerAgent:
             return
 
         user_id = str(message.from_user.id) if message.from_user else ""
+
+        # Only allow whitelisted admins to approve/reject
+        admin_ids = [str(uid) for uid in self.whitelist.get("telegram", {}).get("admin_ids", [])]
+        if user_id not in admin_ids:
+            return
+
         reply_to_id = str(message.reply_to_message.message_id)
 
         pending = getattr(self, "_pending_approvals", {})

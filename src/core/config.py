@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from functools import lru_cache
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
 
     # LLM
     anthropic_api_key: str = ""
+    llm_base_url: str = ""
     claude_model: str = "claude-sonnet-4-20250514"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o"
@@ -83,6 +85,21 @@ def get_whitelist() -> dict:
 @lru_cache()
 def get_labels_config() -> dict:
     return load_yaml("labels.yaml")
+
+
+def get_next_req_id() -> str:
+    """Generate next sequential requirement ID like 需求ID-001."""
+    counter_file = BASE_DIR / "data" / "req_counter.json"
+    counter_file.parent.mkdir(exist_ok=True)
+    n = 1
+    if counter_file.exists():
+        try:
+            data = json.loads(counter_file.read_text())
+            n = data.get("count", 0) + 1
+        except Exception:
+            n = 1
+    counter_file.write_text(json.dumps({"count": n}))
+    return f"需求ID-{n:03d}"
 
 
 def load_prompt(name: str) -> str:

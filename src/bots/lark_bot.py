@@ -150,9 +150,11 @@ class LarkBotServer:
                 if event:
                     action = event.get("action", {})
                     operator = event.get("operator", {})
+                    context = event.get("context", {})
                     action_data = {
                         "value": action.get("value", {}),
                         "user_id": operator.get("user_id", ""),
+                        "chat_id": context.get("open_chat_id", ""),
                     }
                 else:
                     # Legacy format

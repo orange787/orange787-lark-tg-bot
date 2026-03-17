@@ -17,6 +17,7 @@ class BaseLLM(abc.ABC):
         temperature: float = 0.3,
         max_tokens: int = 4096,
         response_format: str | None = None,
+        images: list[str] | None = None,
     ) -> str:
         """Send a completion request and return the text response."""
 
@@ -27,5 +28,6 @@ class BaseLLM(abc.ABC):
         system: str = "",
         temperature: float = 0.3,
         max_tokens: int = 4096,
+        images: list[str] | None = None,
     ) -> dict[str, Any]:
         """Send a completion request and parse the response as JSON."""

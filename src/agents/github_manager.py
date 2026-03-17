@@ -96,6 +96,16 @@ class GitHubManagerAgent:
 
     # ── Skill: add_comment ────────────────────────────────────────────────
 
+    async def get_issue(self, issue_number: int) -> dict[str, Any]:
+        """Fetch a single issue by number."""
+        return self.gh.get_issue(issue_number)
+
+    async def upload_image(
+        self, filename: str, image_bytes: bytes, issue_number: int
+    ) -> str:
+        """Upload image to repo and return raw URL."""
+        return self.gh.upload_image_to_repo(filename, image_bytes, issue_number)
+
     async def add_comment(self, issue_number: int, body: str) -> dict[str, Any]:
         """Add a comment to an issue."""
         return self.gh.add_comment(issue_number, body)
@@ -150,21 +160,12 @@ class GitHubManagerAgent:
         """Build Markdown body for a GitHub issue."""
         desc = req.get("description", "")
         background = req.get("background", "")
-        criteria = req.get("acceptance_criteria", [])
-        areas = req.get("affected_areas", [])
-        notes = req.get("requester_notes", "")
-        requester = req.get("requester_name", "运营团队")
+        req_id = req.get("id", "")
 
-        criteria_md = "\n".join(f"- [ ] {c}" for c in criteria) if criteria else "- [ ] TBD"
-        areas_md = ", ".join(areas) if areas else "TBD"
-
-        return (
-            f"## 背景\n{background or 'N/A'}\n\n"
-            f"## 需求描述\n{desc}\n\n"
-            f"## 验收标准\n{criteria_md}\n\n"
-            f"## 影响范围\n{areas_md}\n\n"
-            f"## 备注\n{notes or 'N/A'}\n\n"
-            f"---\n"
-            f"📌 来源: {requester} (via Telegram)\n"
-            f"🤖 由 Ops-Dev Bridge Bot 自动创建"
-        )
+        body = ""
+        if background:
+            body += f"## 背景\n{background}\n\n"
+        body += f"## 需求描述\n{desc}\n"
+        if req_id:
+            body += f"\n---\n**需求编号**: {req_id}"
+        return body

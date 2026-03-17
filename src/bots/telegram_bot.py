@@ -41,6 +41,14 @@ def create_telegram_app(tg_listener: TGListenerAgent) -> Application:
         )
     )
 
+    # Photo message handler
+    app.add_handler(
+        MessageHandler(
+            filters.PHOTO,
+            tg_listener.handle_photo,
+        )
+    )
+
     # General message handler (must be last)
     app.add_handler(
         MessageHandler(

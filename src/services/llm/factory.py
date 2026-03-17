@@ -21,6 +21,7 @@ def create_llm(provider: str | None = None) -> BaseLLM:
         return ClaudeLLM(
             api_key=settings.anthropic_api_key,
             model=settings.claude_model,
+            base_url=settings.llm_base_url,
         )
     elif provider == "openai":
         return OpenAILLM(

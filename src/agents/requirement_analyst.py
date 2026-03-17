@@ -181,6 +181,28 @@ class RequirementAnalystAgent:
         )
         return doc
 
+    # ── Skill: discussion_summarize ───────────────────────────────────────
+
+    async def summarize_discussion(
+        self,
+        original_description: str,
+        discussion_messages: list[str],
+        issue_title: str = "",
+    ) -> dict[str, Any]:
+        """Use LLM to summarize Lark discussion into original vs updated requirement."""
+        discussion_text = "\n".join(discussion_messages)
+        prompt = (
+            f"## 原需求\n标题：{issue_title}\n描述：{original_description}\n\n"
+            f"## 飞书讨论记录\n{discussion_text}\n\n"
+            f"## 任务\n基于讨论内容，总结需求变更。用中文，简洁。\n\n"
+            f'返回JSON：{{"original": "原需求核心描述（一句话）", "updated": "讨论后更新的需求描述（一句话）"}}'
+        )
+        try:
+            return await self.llm.complete_json(prompt=prompt, temperature=0.3)
+        except Exception:
+            logger.exception("Discussion summarization failed")
+            return {"original": original_description[:200], "updated": ""}
+
     # ── Skill: analyze dev discussion (Workflow 2) ────────────────────────
 
     async def analyze_dev_discussion(
